@@ -1,0 +1,327 @@
+<!doctype html><html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vine Coordinator 2.0</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;background:#f6f7fb;color:#111}
+    header{padding:18px 22px;font-size:26px;font-weight:800;background:#fff;border-bottom:1px solid #e6e6ef}
+    .wrap{max-width:1100px;margin:18px auto;padding:0 18px}
+    h2{margin:22px 0 10px;color:#0b63d1}
+    .card{background:#fff;border:1px solid #e6e6ef;border-radius:12px;padding:14px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    input,select,button{height:38px;border-radius:8px;border:1px solid #d9d9e6;padding:0 10px;font-size:14px}
+    input{flex:1;min-width:220px}
+    select{min-width:260px;background:#fff}
+    button{background:#0b63d1;color:#fff;border:none;padding:0 14px;font-weight:700;cursor:pointer}
+    button.secondary{background:#6c757d}
+    button.danger{background:#c62828}
+    .muted{color:#666;font-size:13px}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:8px;border-bottom:1px solid #eee;text-align:left;font-size:14px}
+    code{background:#f3f4f8;padding:2px 6px;border-radius:6px}
+    #logbox{background:#000;color:#00ff66;border-radius:10px;padding:10px;font-family:ui-monospace,Consolas,monospace;height:220px;overflow:auto}
+    .ok{color:#198754}
+    .err{color:#b02a37}
+    .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700}
+    .on{background:#e7f6ee;color:#0a7a2a}
+    .off{background:#fdeaea;color:#a11616}
+  </style>
+</head>
+<body>
+<header>Vine Coordinator 2.0</header>
+<div class="wrap">
+
+  <h2>Admin</h2>
+  <div class="card">
+    <div class="row">
+      <input id="at" placeholder="Admin Token" value="mindflyer" />
+      <button onclick="loadAll()">Carica settings</button>
+      <button onclick="saveSettings()">Salva settings</button>
+      <button class="secondary" onclick="testPushover()">Test Pushover</button>
+      <span id="amsg" class="muted"></span>
+    </div>
+  </div>
+
+  <h2>Telegram</h2>
+  <div class="card">
+    <div class="row">
+      <input id="tbt" placeholder="Telegram Bot Token" />
+      <input id="tci" placeholder="Telegram Chat ID (es. -100...)" />
+      <input id="tdl" placeholder="Delay Telegram (sec)" />
+      <input id="ssi" placeholder="Scan interval (sec)" />
+    </div>
+    <div class="muted" style="margin-top:8px">
+      Suggerito: Scan interval 180 (3 min). Delay 3–5 sec se arrivano molte notifiche.
+    </div>
+  </div>
+
+  <h2>Pushover</h2>
+  <div class="card">
+    <div class="row">
+      <input id="pat" placeholder="Pushover App Token" />
+      <input id="puk" placeholder="Pushover User Key" />
+      <select id="pem">
+        <option value="1">Emergency (sirena + ripeti)</option>
+        <option value="0">Normale</option>
+      </select>
+    </div>
+    <div class="muted" style="margin-top:8px">
+      Se Emergency: priority=2, sound=siren, retry/expire attivi.
+    </div>
+  </div>
+
+  <h2>Workers</h2>
+  <div class="card">
+    <div class="row">
+      <input id="wn" placeholder="Nome Worker" />
+      <button onclick="createWorker()">Crea</button>
+      <button class="secondary" onclick="loadWorkers()">Aggiorna</button>
+      <span id="wmsg" class="muted"></span>
+    </div>
+    <table id="wt" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th>Nome</th>
+          <th>Stato</th>
+          <th>Last seen</th>
+          <th>Azioni</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <h2>Log Sistema</h2>
+  <div class="card">
+    <div class="row">
+      <button class="secondary" onclick="loadLogs()">Aggiorna</button>
+      <span class="muted">Mostra gli ultimi log.</span>
+    </div>
+    <div id="logbox" style="margin-top:10px">waiting for logs...</div>
+  </div>
+
+  <h2>Target ASIN (Pushover)</h2>
+  <div class="card">
+    <div class="row">
+      <input id="asin_in" placeholder="ASIN (10 caratteri, es. B0XXXXXXXX)" style="flex:1" />
+      <button onclick="addAsin()">Aggiungi</button>
+      <button class="secondary" onclick="loadTargets()">Aggiorna lista</button>
+      <span id="tmsg" class="muted"></span>
+    </div>
+
+    <table id="tt" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th>ASIN</th>
+          <th>Enabled</th>
+          <th>Last seen</th>
+          <th>Last pushover</th>
+          <th>Azioni</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+const A = "/admin";
+
+function adminToken(){
+  return (document.getElementById("at").value || "mindflyer").trim();
+}
+function H(){
+  return {
+    "Authorization": "Bearer " + adminToken(),
+    "Content-Type": "application/json"
+  };
+}
+function setMsg(id, text, ok=false){
+  const el = document.getElementById(id);
+  if(!el) return;
+  el.className = ok ? "ok" : "err";
+  el.textContent = text || "";
+}
+
+async function loadAll(){
+  setMsg("amsg","Carico...",true);
+  await loadSettings();
+  await loadWorkers();
+  await loadTargets();
+  await loadLogs();
+  setMsg("amsg","OK",true);
+}
+
+async function loadSettings(){
+  const r = await fetch(A + "/settings", { headers: H() });
+  if(!r.ok){ setMsg("amsg","Errore token/API ("+r.status+")"); return; }
+  const d = await r.json();
+  document.getElementById("tbt").value = d.telegram_bot_token || "";
+  document.getElementById("tci").value = d.telegram_chat_id || "";
+  document.getElementById("ssi").value = d.scan_interval_seconds ?? 180;
+  document.getElementById("tdl").value = d.telegram_delay_seconds ?? 3;
+  document.getElementById("pat").value = d.pushover_app_token || "";
+  document.getElementById("puk").value = d.pushover_user_key || "";
+  document.getElementById("pem").value = String(d.pushover_emergency ?? 1);
+}
+
+async function saveSettings(){
+  try{
+    const body = {
+      telegram_bot_token: (document.getElementById("tbt").value || "").trim(),
+      telegram_chat_id: (document.getElementById("tci").value || "").trim(),
+      scan_interval_seconds: parseInt(document.getElementById("ssi").value, 10) || 180,
+      telegram_delay_seconds: parseInt(document.getElementById("tdl").value, 10) || 3,
+      pushover_app_token: (document.getElementById("pat").value || "").trim(),
+      pushover_user_key: (document.getElementById("puk").value || "").trim(),
+      pushover_emergency: parseInt(document.getElementById("pem").value, 10) || 1
+    };
+
+    const r = await fetch(A + "/settings", { method:"POST", headers:H(), body: JSON.stringify(body) });
+    if(!r.ok){ setMsg("amsg","Errore salvataggio ("+r.status+")"); return; }
+    setMsg("amsg","Salvato ✅",true);
+  }catch(e){
+    setMsg("amsg","Errore rete");
+  }
+}
+
+async function testPushover(){
+  // Non esiste endpoint test nel backend: testiamo verificando che i token ci siano.
+  const r = await fetch(A + "/settings", { headers:H() });
+  if(!r.ok){ setMsg("amsg","Errore token/API ("+r.status+")"); return; }
+  const d = await r.json();
+  if(!d.pushover_app_token || !d.pushover_user_key){
+    setMsg("amsg","Pushover non configurato (token/user vuoti)");
+    return;
+  }
+  setMsg("amsg","Pushover configurato ✅ (testalo con ASIN target)", true);
+}
+
+async function loadWorkers(){
+  try{
+    const r = await fetch(A + "/workers", { headers:H() });
+    if(!r.ok){ setMsg("wmsg","Errore token/API ("+r.status+")"); return; }
+    const l = await r.json();
+    const tb = document.querySelector("#wt tbody");
+    tb.innerHTML = "";
+    for(const w of l){
+      const tr = document.createElement("tr");
+      const online = !!w.online;
+      tr.innerHTML = `
+        <td>${w.name || ""}</td>
+        <td>${online ? '<span class="pill on">ONLINE</span>' : '<span class="pill off">OFFLINE</span>'}</td>
+        <td>${w.last_seen || ""}</td>
+        <td>
+          <button class="secondary" onclick="toggleWorker('${w.id}', ${w.enabled ? "false":"true"})">${w.enabled ? "Disabilita":"Abilita"}</button>
+          <button class="secondary" onclick="pairWorker('${w.id}')">Pair</button>
+        </td>
+      `;
+      tb.appendChild(tr);
+    }
+    setMsg("wmsg","",true);
+  }catch(e){
+    setMsg("wmsg","Errore rete");
+  }
+}
+
+async function createWorker(){
+  const n = (document.getElementById("wn").value || "").trim();
+  if(!n) return;
+  const r = await fetch(A + "/workers/create", { method:"POST", headers:H(), body: JSON.stringify({ name:n }) });
+  if(!r.ok){ setMsg("wmsg","Errore create ("+r.status+")"); return; }
+  document.getElementById("wn").value = "";
+  setMsg("wmsg","Creato ✅",true);
+  loadWorkers();
+}
+
+async function toggleWorker(id, enabled){
+  const r = await fetch(A + "/workers/toggle", { method:"POST", headers:H(), body: JSON.stringify({ id, enabled }) });
+  if(!r.ok){ setMsg("wmsg","Errore toggle ("+r.status+")"); return; }
+  setMsg("wmsg","OK",true);
+  loadWorkers();
+}
+
+async function pairWorker(id){
+  const r = await fetch(A + "/workers/pair", { method:"POST", headers:H(), body: JSON.stringify({ id }) });
+  if(!r.ok){ setMsg("wmsg","Errore pair ("+r.status+")"); return; }
+  const d = await r.json();
+  alert("PAIR CODE: " + d.code + "\nScade: " + d.expires_at);
+}
+
+async function loadLogs(){
+  try{
+    const r = await fetch(A + "/logs?limit=80", { headers:H() });
+    if(!r.ok){ document.getElementById("logbox").textContent = "Errore log ("+r.status+")"; return; }
+    const l = await r.json();
+    document.getElementById("logbox").innerHTML = l.map(x => `[${x.ts}] ${x.msg}`).reverse().join("\n");
+    document.getElementById("logbox").scrollTop = document.getElementById("logbox").scrollHeight;
+  }catch(e){
+    document.getElementById("logbox").textContent = "Errore rete";
+  }
+}
+
+async function loadTargets(){
+  try{
+    const r = await fetch(A + "/target-asins", { headers:H() });
+    if(!r.ok){ setMsg("tmsg","Errore: token o API ("+r.status+")"); return; }
+    const d = await r.json(); // <-- lista
+    const tb = document.querySelector("#tt tbody");
+    tb.innerHTML = "";
+    for(const it of d){
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><code>${it.asin}</code></td>
+        <td>${it.enabled ? '<span class="pill on">ON</span>' : '<span class="pill off">OFF</span>'}</td>
+        <td>${it.last_seen || ""}</td>
+        <td>${it.last_pushover || ""}</td>
+        <td>
+          <button class="secondary" onclick="asinStatus('${it.asin}')">Status</button>
+          <button class="secondary danger" onclick="delAsin('${it.asin}')">Rimuovi</button>
+        </td>
+      `;
+      tb.appendChild(tr);
+    }
+    setMsg("tmsg","",true);
+  }catch(e){
+    setMsg("tmsg","Errore rete");
+  }
+}
+
+async function addAsin(){
+  const a = (document.getElementById("asin_in").value || "").trim();
+  if(!a) return;
+  const r = await fetch(A + "/target-asins", { method:"POST", headers:H(), body: JSON.stringify({ asin:a }) });
+  if(!r.ok){ setMsg("tmsg","ASIN non valido o token errato ("+r.status+")"); return; }
+  document.getElementById("asin_in").value = "";
+  setMsg("tmsg","Aggiunto ✅ "+a, true);
+  loadTargets();
+}
+
+async function delAsin(asin){
+  const r = await fetch(A + "/target-asins/" + encodeURIComponent(asin), { method:"DELETE", headers:H() });
+  if(!r.ok){ setMsg("tmsg","Errore remove ("+r.status+")"); return; }
+  setMsg("tmsg","Rimosso ✅ "+asin, true);
+  loadTargets();
+}
+
+async function asinStatus(asin){
+  const r = await fetch(A + "/target-asins/" + encodeURIComponent(asin), { headers:H() });
+  if(!r.ok){ setMsg("tmsg","Errore status ("+r.status+")"); return; }
+  const d = await r.json();
+  alert(
+    "ASIN: " + d.asin +
+    "\nEnabled: " + d.enabled +
+    "\nLast seen: " + (d.last_seen || "-") +
+    "\nLast pushover: " + (d.last_pushover || "-")
+  );
+}
+
+// Auto-load
+loadAll();
+</script>
+</body>
+</html>
+HTML
+

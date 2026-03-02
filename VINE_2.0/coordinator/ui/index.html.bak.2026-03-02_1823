@@ -1,0 +1,84 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width"><title>Vine Server</title>
+<style>body{font-family:sans-serif;background:#f0f2f5;padding:20px;color:#333;max-width:800px;margin:0 auto}h2{color:#007bff}input{width:100%;padding:10px;margin:5px 0;border:1px solid #ddd;border-radius:6px;box-sizing:border-box}button{background:#007bff;color:white;border:none;padding:10px 20px;border-radius:6px;cursor:pointer;margin-top:5px}button.secondary{background:#6c757d}.card{background:white;padding:20px;border-radius:12px;box-shadow:0 2px 5px rgba(0,0,0,0.1);margin-bottom:20px}table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid #eee;text-align:left}.console{background:#000;color:#0f0;font-family:monospace;padding:15px;border-radius:8px;height:200px;overflow-y:auto;font-size:12px}</style></head>
+<body><h1>Vine Server Control</h1>
+<div><label>Admin Token</label><input type="password" id="at" placeholder="mindflyer"></div>
+<h2>Configurazione</h2><div class="card"><label>Bot Token</label><input type="text" id="tbt"><label>Chat ID</label><input type="text" id="tci"><label>Intervallo Scansione (secondi) - Default 180 (3 min)</label><input type="number" id="si"><button onclick="sv()">Salva</button></div>
+<h2>Workers</h2><div class="card"><div style="display:flex;gap:10px"><input type="text" id="wn" placeholder="Nome Worker"><button class="secondary" onclick="cw()">Crea</button></div><div id="nr" style="color:#d63384;font-weight:bold;margin-top:10px"></div><table id="wt"><tbody></tbody></table><button class="secondary" onclick="lw()">Aggiorna</button></div>
+<h2>Log Sistema</h2><div class="console" id="cl">Waiting for logs...</div>
+
+<h2>Target ASIN (Pushover)</h2>
+<div class="card">
+  <div class="row">
+    <input id="asin_in" placeholder="ASIN (10 caratteri, es. B0XXXXXXXX)" style="flex:1">
+    <button onclick="addAsin()">Aggiungi</button>
+    <button class="secondary" onclick="loadTargets()">Aggiorna</button>
+  </div>
+  <div id="tmsg" style="margin-top:8px;color:#b02a37"></div>
+  <table id="tt" style="width:100%;margin-top:10px;border-collapse:collapse">
+    <thead><tr>
+      <th style="text-align:left;padding:6px;border-bottom:1px solid #ddd">ASIN</th>
+      <th style="text-align:left;padding:6px;border-bottom:1px solid #ddd">Last seen</th>
+      <th style="text-align:left;padding:6px;border-bottom:1px solid #ddd">Last pushover</th>
+      <th style="text-align:left;padding:6px;border-bottom:1px solid #ddd">Azioni</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+const A="/admin"; function H(){return {'Authorization':'Bearer '+(document.getElementById('at').value||'mindflyer'),'Content-Type':'application/json'}}
+async function L(){try{const r=await fetch(A+'/settings',{headers:H()});const d=await r.json();document.getElementById('tbt').value=d.telegram_bot_token||'';document.getElementById('tci').value=d.telegram_chat_id||'';document.getElementById('si').value=d.scan_interval_seconds||180}catch{}}
+async function sv(){await fetch(A+'/settings',{method:'POST',headers:H(),body:JSON.stringify({telegram_bot_token:document.getElementById('tbt').value,telegram_chat_id:document.getElementById('tci').value,scan_interval_seconds:parseInt(document.getElementById('si').value)})});alert('Salvato! Riavvio scheduler in corso...')}
+async function lw(){try{const r=await fetch(A+'/workers',{headers:H()});const l=await r.json();document.querySelector('#wt tbody').innerHTML=l.map(w=>`<tr><td>${w.name}</td><td>${w.enabled?'🟢':'🔴'}</td><td>${w.last_seen||'-'}</td></tr>`).join('')}catch{}}
+async function cw(){const n=document.getElementById('wn').value;if(!n)return;const r=await fetch(A+'/workers/create',{method:'POST',headers:H(),body:JSON.stringify({name:n})});const d=await r.json();document.getElementById('nr').innerText="CODICE: "+d.pair_code;lw()}
+async function gl(){try{const r=await fetch(A+'/logs',{headers:H()});const l=await r.json();document.getElementById('cl').innerHTML=l.map(x=>`<div>[${x.ts}] ${x.msg}</div>`).join('')}catch{}}
+async function loadTargets(){
+  try{
+    const r = await fetch(A+'/targets',{headers:H()});
+    if(!r.ok){document.getElementById('tmsg').innerText='Errore: token o API'; return;}
+    const d = await r.json();
+    const tb = document.querySelector('#tt tbody');
+    tb.innerHTML = '';
+    for(const it of d.items){
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td style="padding:6px;border-bottom:1px solid #eee"><code>${it.asin}</code></td>
+        <td style="padding:6px;border-bottom:1px solid #eee">${it.last_seen_at||''}</td>
+        <td style="padding:6px;border-bottom:1px solid #eee">${it.last_pushover_at||''}</td>
+        <td style="padding:6px;border-bottom:1px solid #eee">
+          <button class="secondary" onclick="asinStatus('${it.asin}')">Status</button>
+          <button class="secondary" onclick="delAsin('${it.asin}')">Rimuovi</button>
+        </td>`;
+      tb.appendChild(tr);
+    }
+    document.getElementById('tmsg').innerText='';
+  }catch(e){document.getElementById('tmsg').innerText='Errore rete';}
+}
+async function addAsin(){
+  const a = (document.getElementById('asin_in').value||'').trim();
+  if(!a){return;}
+  const r = await fetch(A+'/targets',{method:'POST',headers:H(),body:JSON.stringify({asin:a})});
+  if(!r.ok){document.getElementById('tmsg').innerText='ASIN non valido o token errato'; return;}
+  document.getElementById('asin_in').value='';
+  document.getElementById('tmsg').innerText='Aggiunto '+a;
+  loadTargets();
+}
+async function delAsin(asin){
+  const r = await fetch(A+'/targets/'+asin,{method:'DELETE',headers:H()});
+  if(!r.ok){document.getElementById('tmsg').innerText='Errore rimozione'; return;}
+  document.getElementById('tmsg').innerText='Rimosso '+asin;
+  loadTargets();
+}
+async function asinStatus(asin){
+  const r = await fetch(A+'/targets/'+asin+'/status',{headers:H()});
+  if(!r.ok){alert('Errore status'); return;}
+  const s = await r.json();
+  alert(
+    'ASIN: '+s.asin+'\n'+
+    'In lista: '+s.in_target_list+'\n'+
+    'Uscito almeno una volta: '+s.ever_seen+'\n'+
+    'Prima volta: '+(s.first_seen_at||'')+'\n'+
+    'Ultima vista: '+(s.last_seen_at||'')
+  );
+}
+setInterval(gl,3000); setTimeout(()=>{L();lw();gl();loadTargets()},500); document.getElementById('at').addEventListener('change',()=>{L();lw()});
+</script></body></html>
